@@ -1,0 +1,18 @@
+{
+  "name": "dynamometer-protocols",
+  "version": "0.1.0",
+  "description": "What is known about talking to LineScale 2, LineScale 3 and Rock Exotica Enforcer load cells: protocols, traps, captures, parsers in JavaScript.",
+  "license": "MIT AND CC-BY-4.0",
+  "repository": { "type": "git", "url": "git+https://github.com/horigan8p/dynamometer-protocols.git" },
+  "exports": {
+    "./linescale": "./linescale/linescale.js",
+    "./enforcer": "./enforcer/enforcer.js",
+    "./package.json": "./package.json"
+  },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "sync": "node tools/sync.js",
+    "test": "node tools/lint.js && node linescale/tests/parse.js && node enforcer/tests/parse.js"
+  },
+  "private": true
+}

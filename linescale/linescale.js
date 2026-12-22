@@ -99,7 +99,7 @@
       const d = [];
       if (!fast) for (let k = p.a; k + L < p.z; k += Math.max(1, m >> 11)) d.push((rx[k + L] - rx[k]) / L);
       else { // пачка по кабелю приходит вся сразу, вовремя в ней только последний кадр: шаг меряем между концами пачек
-        const ends = []; for (let k = p.a; k + 1 < p.z; k++) if (rx[k + 1] > rx[k]) ends.push(k);
+        const ends = []; for (let k = p.a; k + 1 < p.z; k++) if (rx[k + 1] - rx[k] > 0.5 * T) ends.push(k);
         for (let i = 0, j = 0; i < ends.length; i += Math.max(1, ends.length >> 11)) { while (j < ends.length && ends[j] < ends[i] + L) j++; if (j === ends.length) break; d.push((rx[ends[j]] - rx[ends[i]]) / (ends[j] - ends[i])); }
         if (d.length < 5) return T;
       }
@@ -108,14 +108,16 @@
     for (const p of parts) {
       const T = true_T(p);
       // 640 и 1280 Гц идут по кабелю пачками: свидетелей надо больше (0,4 с), а опоздание короче 20 мс там обычное дело.
-      const W = p.hz > 40 ? Math.round(400 / T) : 20, late = p.hz > 40 ? 20 : 0.7 * T;
+      const W = p.hz > 40 ? Math.round(400 / T) : 20, late = p.hz > 40 ? 20 : 0.7 * T, few = p.hz > 40 ? W >> 1 : 5; // few: меньше свидетелей до конца записи, и опоздание от пропажи не отличить
       const r = (k) => rx[k] - (k - p.a) * T;
       // Наименьшее в скользящем окне: очереди номеров, в которых значения только растут. Каждый номер входит и выходит один раз.
       const m0 = p.z - p.a, back = new Int32Array(m0), low = new Float64Array(m0), next = new Int32Array(m0);
-      let b0 = 0, b1 = 0, n0 = 0, n1 = 0, seen = p.a;
+      let b0 = 0, b1 = 0, n0 = 0, n1 = 0, seen = p.a, burst = p.a; // burst: последний кадр той же пачки, вовремя пришёл только он
       let shift = 0;
       for (let k = p.a; k < p.z; k++) {
-        const end = Math.min(p.z, k + W);
+        if (burst < k) burst = k;
+        if (p.hz > 40) while (burst + 1 < p.z && rx[burst + 1] - rx[burst] < 0.5 * T) burst++;
+        const end = Math.min(p.z, burst + W);
         for (; seen < end; seen++) { const v = r(seen); while (n1 > n0 && r(next[n1 - 1]) >= v) n1--; next[n1++] = seen; }
         while (next[n0] < k) n0++;
         if (k > p.a) { const v = low[k - 1 - p.a] = r(k - 1) - (idx[k - 1] - (k - 1 - p.a)) * T; while (b1 > b0 && low[back[b1 - 1] - p.a] >= v) b1--; back[b1++] = k - 1; }
@@ -124,7 +126,7 @@
           const before = low[back[b0] - p.a], after = r(next[n0]) - shift * T;
           // Кадр опоздал насовсем: столько отсчётов пропало. У хвоста мало
           // свидетелей, там обычную задержку от пропажи не отличить.
-          if (end - k >= 5 && after - before > late && rx[k] - rx[k - 1] > 1.5 * T) {
+          if (end - burst >= few && after - before > late && rx[k] - rx[k - 1] > 1.5 * T) {
             const m = Math.round((after - before) / T);
             shift += m;
             lost += m;

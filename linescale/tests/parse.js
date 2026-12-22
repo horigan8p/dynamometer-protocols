@@ -270,6 +270,12 @@ test("прибор на 10 % медленнее номинала: лишних �
   let s = 9; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, T = 25 * 1.1, rx = [], gone = new Set([700, 701, 1500, 2600]); for (let i = 0; i < 4000; i++) if (!gone.has(i)) rx.push(500 + i * T + 12 * rnd() ** 3);
   const q = LS.timeline(rx, rx.map(() => 40), rx.map(() => 1)); near(q.period[40], T, 0.01, "шаг"); assert.strictEqual(q.lost, 4);
 });
+test("1280 Гц: опоздавшая последняя пачка не потеря, настоящая пропажа найдена", () => {
+  const T = 1000 / 1280, make = (late, gone) => { const rx = []; for (let i = 0; i < 1920; i += 32) for (let k = i; k < i + 32; k++) if (k < gone || k >= gone + 64) rx.push(1000 + (i + 31) * T + (i >= 1920 - 32 * 3 ? late : 0)); return LS.timeline(rx, rx.map(() => 1280), rx.map(() => 1)); };
+  for (const late of [0, 25, 60, 120]) assert.strictEqual(make(late, 1e9).lost, 0, "опоздание " + late); assert.strictEqual(make(0, 640).lost, 64);
+  // программа замерла: всё, что накопилось, приходит одной пачкой, и она бывает длиннее окна
+  for (const len of [50, 300, 450, 900]) for (let at = 100; at < 2900; at += 175) { const rx = []; for (let now = 25, k = 0; now <= 3000; now += 25) if (now <= at || now >= at + len) for (; k * T <= now; k++) rx.push(1000 + now + k * 1e-3); assert.strictEqual(LS.timeline(rx, rx.map(() => 1280), rx.map(() => 1)).lost, 0, `замерла на ${len} мс в ${at}`); }
+});
 test("время на 1280 Гц: пачки по кабелю с задержками до 15 мс не принимаются за потери", () => {
   const rx = [], hz = [], seg = [], T = 1000 / 1280 * 1.01; let s = 5; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 40000; i += 13) { const at = 1000 + (i + 12) * T + 15 * rnd(); for (let k = 0; k < 13; k++) { rx.push(at); hz.push(1280); seg.push(1); } }
   const q = LS.timeline(rx, hz, seg); assert.strictEqual(q.lost, 0); near(q.period[1280], T, 1e-4, "шаг"); let worst = 0; q.t.forEach((x, i) => { worst = Math.max(worst, Math.abs(x - q.t[0] - i * T)); }); assert(worst < 2, "ошибка времени " + worst);

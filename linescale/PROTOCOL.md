@@ -127,6 +127,8 @@ Measured on LS2 **[tested]**:
 
 `timeline()` draws a straight line "number of the frame → time", takes its start from the earliest arrivals and finds the missing frames. The step is fitted from 300 frames on; below that the known one is used.
 
+At 640 and 1280 Hz the frames come over the cable in bursts, and only the last one of a burst is on time. The module calls it a loss when the delay lasts 0.4 s beyond the end of the burst, and does not judge the last 0.2 s of a recording. A computer that lags for longer than 0.4 s can still produce a false loss. Tried in a simulation only.
+
 Not measured: the constant delay from the force to the arrival of the frame. The averaging alone gives 0.11 s at 40 Hz and 0.44 s at 10 Hz.
 
 To lay the force over the accelerometer of a phone, jerk the phone and the dynamometer together three times before and after the recording. The jerk is seen in both, and one shift takes in the averaging, the radio and the filters of the phone. `tools/sync_sim.js` estimates how exact that can be on ideal jerks: a median of 5–10 ms at 40 Hz and 9–17 ms at 10 Hz. Expect 20–50 ms in the field; we have not measured it.

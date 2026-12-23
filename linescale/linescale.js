@@ -14,6 +14,7 @@
   const RATE = { S: 10, F: 40, M: 640, Q: 1280 };
   // 10 и 40 Гц измерены на LS2 (часы спешат на 0,56 %), 640 и 1280 номинал.
   const PERIOD_MS = { 10: 99.44, 40: 24.86, 640: 1000 / 640, 1280: 1000 / 1280 };
+  const AHEAD_MS = 5000;     // столько ждём, что опоздавшие кадры догонят
   const GAP_MS = 3000;       // дольше: новый отрезок со своей привязкой
   const SILENCE_MS = 2000;   // поток молчит дольше: напоминаем, потом рвём связь сами
   const RETRY_MS = [300, 1000, 2000, 4000, 5000]; // дальше каждые 5 с
@@ -97,8 +98,12 @@
     const true_T = (p) => {
       const T = said(p.hz), m = p.z - p.a, fast = p.hz > 40, L = fast ? Math.min(4 * p.hz, m >> 2) : 200; if (m < 2 * L || L < 200) return T;
       const d = [];
-      if (!fast) for (let k = p.a; k + L < p.z; k += Math.max(1, m >> 11)) d.push((rx[k + L] - rx[k]) / L);
-      else { // пачка по кабелю приходит вся сразу, вовремя в ней только последний кадр: шаг меряем между концами пачек
+      if (!fast) { // по самым ранним кадрам из 40: в них нет задержек радио. Не середина, а нижняя треть: потери шаг только удлиняют
+        const low = (k) => { let v = Infinity; for (let i = k; i < k + 40; i++) v = Math.min(v, rx[i] - (i - k) * T); return v; };
+        for (let k = p.a; k + L + 40 <= p.z; k += Math.max(10, m >> 11)) d.push((low(k + L) - low(k)) / L);
+        const q = d.sort((x, y) => x - y)[Math.floor(0.3 * d.length)]; return Math.abs(q / T - 1) > 0.002 ? q : T;
+      }
+      { // пачка по кабелю приходит вся сразу, вовремя в ней только последний кадр: шаг меряем между концами пачек
         const ends = []; for (let k = p.a; k + 1 < p.z; k++) if (rx[k + 1] - rx[k] > 0.5 * T) ends.push(k);
         for (let i = 0, j = 0; i < ends.length; i += Math.max(1, ends.length >> 11)) { while (j < ends.length && ends[j] < ends[i] + L) j++; if (j === ends.length) break; d.push((rx[ends[j]] - rx[ends[i]]) / (ends[j] - ends[i])); }
         if (d.length < 5) return T;
@@ -108,7 +113,9 @@
     for (const p of parts) {
       const T = true_T(p);
       // 640 и 1280 Гц идут по кабелю пачками: свидетелей надо больше (0,4 с), а опоздание короче 20 мс там обычное дело.
-      const W = p.hz > 40 ? Math.round(400 / T) : 20, late = p.hz > 40 ? 20 : 0.7 * T, few = p.hz > 40 ? W >> 1 : 5; // few: меньше свидетелей до конца записи, и опоздание от пропажи не отличить
+      // Bluetooth в тесном эфире задерживает кадры на секунду и дольше, но отдаёт все: пропажа только то, что за AHEAD_MS не вернулось к прежней задержке.
+      const slow = p.hz <= 40, W = slow ? Math.round(AHEAD_MS / T) : Math.round(400 / T), late = slow ? 0.7 * T : 20, few = slow ? Math.min(Math.round(1000 / T), W) : W >> 1; // few: меньше свидетелей до конца записи, и опоздание от пропажи не отличить
+      let floor = Infinity; // обычная задержка до этого кадра: помнит её через затор, расти может не быстрее ухода часов
       const r = (k) => rx[k] - (k - p.a) * T;
       // Наименьшее в скользящем окне: очереди номеров, в которых значения только растут. Каждый номер входит и выходит один раз.
       const m0 = p.z - p.a, back = new Int32Array(m0), low = new Float64Array(m0), next = new Int32Array(m0);
@@ -120,10 +127,11 @@
         const end = Math.min(p.z, burst + W);
         for (; seen < end; seen++) { const v = r(seen); while (n1 > n0 && r(next[n1 - 1]) >= v) n1--; next[n1++] = seen; }
         while (next[n0] < k) n0++;
-        if (k > p.a) { const v = low[k - 1 - p.a] = r(k - 1) - (idx[k - 1] - (k - 1 - p.a)) * T; while (b1 > b0 && low[back[b1 - 1] - p.a] >= v) b1--; back[b1++] = k - 1; }
+        if (k > p.a && slow) floor = Math.min(r(k - 1) - shift * T, floor + 0.02 * T);
+        else if (k > p.a) { const v = low[k - 1 - p.a] = r(k - 1) - (idx[k - 1] - (k - 1 - p.a)) * T; while (b1 > b0 && low[back[b1 - 1] - p.a] >= v) b1--; back[b1++] = k - 1; }
         while (b1 > b0 && back[b0] < k - W) b0++;
         if (k - p.a >= 5) {
-          const before = low[back[b0] - p.a], after = r(next[n0]) - shift * T;
+          const before = slow ? floor : low[back[b0] - p.a], after = r(next[n0]) - shift * T;
           // Кадр опоздал насовсем: столько отсчётов пропало. У хвоста мало
           // свидетелей, там обычную задержку от пропажи не отличить.
           if (end - burst >= few && after - before > late && rx[k] - rx[k - 1] > 1.5 * T) {
@@ -137,18 +145,28 @@
     }
     const period = {};
     for (const h of new Set(parts.map((p) => p.hz))) {
-      let sxy = 0, sxx = 0, count = 0;
+      let sxy = 0, sxx = 0, count = 0; const tilt = [];
       for (const p of parts) {
         if (p.hz !== h || p.z - p.a < 50) continue;
-        const m = p.z - p.a;
+        // На 40 и 10 Гц прямую ведём по самому раннему кадру из каждых 40: затор в середине записи её иначе наклонял.
+        const m = p.z - p.a, step = h <= 40 ? 40 : 1, T = said(h), on = [];
+        for (let i = p.a; i < p.z; i += step) {
+          let best = i; for (let k = i + 1; k < Math.min(i + step, p.z); k++) if (rx[k] - idx[k] * T < rx[best] - idx[best] * T) best = k;
+          on.push(best);
+        }
+        count += m;
+        if (h <= 40) { // середина наклонов через половину части: пачка, опоздавшая на секунды в её начале или конце, прямую не наклоняет
+          for (let i = 0, half = on.length >> 1; half && i + half < on.length; i++) { const n = idx[on[i + half]] - idx[on[i]]; tilt.push([(rx[on[i + half]] - rx[on[i]]) / n, n * n]); }
+          continue;
+        }
         let mx = 0, my = 0;
-        for (let k = p.a; k < p.z; k++) { mx += idx[k] / m; my += (rx[k] - rx[p.a]) / m; }
-        for (let k = p.a; k < p.z; k++) {
+        for (const k of on) { mx += idx[k] / on.length; my += (rx[k] - rx[p.a]) / on.length; }
+        for (const k of on) {
           sxy += (idx[k] - mx) * (rx[k] - rx[p.a] - my);
           sxx += (idx[k] - mx) ** 2;
         }
-        count += m;
       }
+      if (tilt.length) { tilt.sort((x, y) => x[0] - y[0]); let rest = tilt.reduce((a, x) => a + x[1], 0) / 2, i = 0; while ((rest -= tilt[i][1]) > 0) i++; sxy = tilt[i][0]; sxx = 1; }
       period[h] = count >= FIT_FRAMES ? sxy / sxx
         : (knownPeriod && knownPeriod[h]) || PERIOD_MS[h];
     }

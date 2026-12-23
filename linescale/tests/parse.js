@@ -270,6 +270,19 @@ test("прибор на 10 % медленнее номинала: лишних �
   let s = 9; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, T = 25 * 1.1, rx = [], gone = new Set([700, 701, 1500, 2600]); for (let i = 0; i < 4000; i++) if (!gone.has(i)) rx.push(500 + i * T + 12 * rnd() ** 3);
   const q = LS.timeline(rx, rx.map(() => 40), rx.map(() => 1)); near(q.period[40], T, 0.01, "шаг"); assert.strictEqual(q.lost, 4);
 });
+test("прибор на 1 % быстрее или медленнее номинала: потери найдены все", () => {
+  for (const k of [0.99, 0.997, 1.003, 1.01]) { const T = 24.86 * k, rx = [], gone = new Set([700, 701, 1500, 2600, 2601, 2602]); let s = 9; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 4000; i++) if (!gone.has(i)) rx.push(500 + i * T + 12 * rnd() ** 3); const q = LS.timeline(rx, rx.map(() => 40), rx.map(() => 1)); assert.strictEqual(q.lost, 6, k + ": " + q.lost); near(q.period[40], T, 0.01, "шаг"); }
+});
+test("40 Гц, тесный эфир: заторы Bluetooth не потери и не сдвигают время, настоящие потери в них найдены", () => {
+  // так было на живом LineScale 2 23.12.2026: рядом подключался телефон, кадры опаздывали до 1,1 с, но пришли все; прежний код насчитал 73 потери и ошибся во времени на 1,5 с
+  const T = 24.86, make = (n, stalls, gone = []) => { let s = 3, free = 0; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, rx = [], real = []; for (let i = 0; i < n; i++) { const st = stalls.find((x) => x[0] === i); if (st) free = i * T + st[1]; if (gone.some(([a, m]) => i >= a && i < a + m)) continue; rx.push(1000 + Math.max(i * T + 20 * rnd() ** 3, free) + i * 1e-6); real.push(i * T); }
+    const q = LS.timeline(rx, rx.map(() => 40), rx.map(() => 1)), d = q.t.map((t, i) => t - real[i]).sort((a, b) => a - b); return { lost: q.lost, T: q.period[40], worst: d.at(-1) - d[0] }; };
+  const chain = [[2000, 480], [2015, 700], [2040, 1100], [2090, 900], [2140, 700], [2400, 380]];
+  for (const [n, st] of [[4000, chain], [2500, chain], [500, [[250, 900]]], [4000, [[3990, 200]]], [2500, [[2470, 600]]]]) { const r = make(n, st); assert.strictEqual(r.lost, 0, `${n} ${st[0]}: ${r.lost}`); near(r.T, T, 0.03, "шаг"); assert(r.worst < 15, "ошибка времени " + r.worst); }
+  { const r = make(4000, [[1800, 3200]]); assert.strictEqual(r.lost, 0); near(r.T, T, 0.01, "молчание 3,2 с наклонило шаг"); }
+  let r = make(4000, chain, [[1000, 12], [2050, 10], [3000, 1]]); assert.strictEqual(r.lost, 23); near(r.T, T, 0.03, "шаг");
+  r = make(3000, [], [[2900, 30]]); assert.strictEqual(r.lost, 30); assert(r.worst < 15);
+});
 test("1280 Гц: опоздавшая последняя пачка не потеря, настоящая пропажа найдена", () => {
   const T = 1000 / 1280, make = (late, gone) => { const rx = []; for (let i = 0; i < 1920; i += 32) for (let k = i; k < i + 32; k++) if (k < gone || k >= gone + 64) rx.push(1000 + (i + 31) * T + (i >= 1920 - 32 * 3 ? late : 0)); return LS.timeline(rx, rx.map(() => 1280), rx.map(() => 1)); };
   for (const late of [0, 25, 60, 120]) assert.strictEqual(make(late, 1e9).lost, 0, "опоздание " + late); assert.strictEqual(make(0, 640).lost, 64);

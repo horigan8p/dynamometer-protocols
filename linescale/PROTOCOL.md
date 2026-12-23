@@ -124,6 +124,7 @@ Measured on LS2 **[tested]**:
 - The real step is **99.44 ms** at 10 Hz and **24.86 ms** at 40 Hz. Both rates are 0.56 % above the nominal: that is the clock of the device. Ignore it and a ten minute recording is 3.4 s off. Another copy may differ, `timeline()` fits the step by itself.
 - The radio works in steps of 15 ms, so at 10 Hz frames arrive after 90 or 105 ms. The spread around the even step is 8–10 ms at 10 Hz and ±7 ms at 40 Hz; single frames are 60–90 ms late.
 - At 40 Hz every frame has its own notification: 1981 frames in 50 s without a loss.
+- When the air is crowded, frames are late but not lost **[tested]** (LS2). While a phone nearby was searching for the same device, frames came up to 1.1 s late for twelve seconds and then caught up: all 7276 of 181 s arrived. So at 10 and 40 Hz `timeline()` calls it a loss only when the delay has not gone back within 5 s, and takes the step and the start from the earliest frame of every 40. Looking only 0.5 s ahead, as the module did before, gave false losses and times up to 1.5 s off.
 
 `timeline()` draws a straight line "number of the frame → time", takes its start from the earliest arrivals and finds the missing frames. The step is fitted from 300 frames on; below that the known one is used.
 

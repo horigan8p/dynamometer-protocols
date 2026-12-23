@@ -32,8 +32,8 @@ test("прибор: калибровка, поток, ноль, запись; л
   await assert.rejects(d.zero(), { code: "NO_OP" }); await assert.rejects(d.powerOff(), { code: "NO_OP" }); assert(d.wanted); await d.disconnect(); io.stop(); assert.deepEqual(io.seen, ['d"T";', "l"]);
 });
 test("обрыв: калибровка прочитана заново, идущий поток не трогается, ноль программы цел", async () => {
-  const io = E.fakeTransport({ force: () => 1000, step: 20, answer: 10 }), d = quick(io), got = []; await d.connect(); await d.startStream((f) => got.push(f)); await wait(900); const zero = d.tare(), seg = d.seg;
-  io.cut(0.2); assert.equal(d.state, "lost"); io.set({ a: 233, z: 500 }); await wait(1600); assert.equal(d.state, "on"); assert(d.seg > seg); assert.deepEqual(io.seen, ['d"T";', "l", 'd"T";']); near(d.last.abs_N - zero, 0, 5); await d.disconnect(); io.stop();
+  const io = E.fakeTransport({ force: () => 1000, step: 20, answer: 10 }), d = quick(io), got = []; await d.connect(); await d.startStream((f) => got.push(f)); const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await wait(100); }; await until(() => got.length > 40); const zero = d.tare(), seg = d.seg;
+  io.cut(0.2); assert.equal(d.state, "lost"); io.set({ a: 233, z: 500 }); const n = got.length; await until(() => d.state === "on" && got.length > n + 40); assert.equal(d.state, "on"); assert(d.seg > seg); assert.deepEqual(io.seen, ['d"T";', "l", 'd"T";']); near(d.last.abs_N - zero, 0, 5); await d.disconnect(); io.stop();
 });
 test("замолчал: напоминание, потом новое подключение", async () => {
   const io = E.fakeTransport({ step: 20, answer: 10 }), d = quick(io); d.silence = 700; await d.connect(); await d.startStream(() => {}); await wait(300); io.mute(); await wait(1400); assert.deepEqual(io.seen, ['d"T";', "l", "l"]); await d.disconnect(); io.stop();

@@ -53,6 +53,8 @@ const r = d.stopLog();                           // { t_device_ms, force_N, meta
 await d.disconnect();
 ```
 
+If the device answers something unexpected, `d.diary.text()` gives the last 60 seconds of the exchange in both directions as CSV, with the raw bytes. It is there after a failed `connect()` too, which is when it is needed most. A diary of an Enforcer holds its serial number: take it out before publishing.
+
 A transport is an object with `open(onData, onClose)`, `reopen()`, `write(bytes)`, `read(uuid)`, `close()`. `linescale/tools/bridge.py` with `bridge.js` is an example on [bleak](https://github.com/hbldh/bleak). Android WebView has no Web Bluetooth and needs such a bridge to `BluetoothGatt`.
 
 - An overload without a number has the force `NaN`. `JSON.stringify` turns it into `null`: do not let it become a zero.

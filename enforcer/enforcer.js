@@ -104,7 +104,7 @@
         for (const end = Date.now() + this.patience; Date.now() < end && !(p.told && p.keys.l !== undefined);) { if (this.broken) throw fail("LOST", "Связь пропала"); if (!this.wanted) throw fail("OFF", "Отключено"); await pause(50); }
         if (p.told) { this.serial = p.keys.i; this.id = "ENF" + this.serial; return; }
       }
-      throw fail("NO_CALIBRATION", "Прибор не отдал калибровку: это не Enforcer или связь слишком слабая");
+      this.diary.note(this.seg, "NO_CALIBRATION"); throw fail("NO_CALIBRATION", "Прибор не отдал калибровку: это не Enforcer или связь слишком слабая");
     }
     async _ready() { this.broken = false; await this._ask(); if (this.cb && this.parser.keys.l !== "1") await this._poke(); }
     async startStream(cb) { this.first = this.parser.keys.l === "1"; await super.startStream(cb); }

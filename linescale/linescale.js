@@ -364,8 +364,8 @@
     async function link(list) {
       const say = onData;
       for (const baud of list) {
-        const p = new FrameParser(); let heard = null; onData = (b) => { heard = p.push(b)[0] || heard; };
-        await begin(baud); await writer.write(command("A")); for (let i = 0; i < 14 && !heard; i++) await new Promise((r) => setTimeout(r, 50));
+        const p = new FrameParser(); let heard = null; onData = (b, t) => { io.trace?.("rx", b, t); heard = p.push(b)[0] || heard; };
+        io.trace?.("ev", "baud " + baud); await begin(baud); io.trace?.("tx", command("A")); await writer.write(command("A")); for (let i = 0; i < 14 && !heard; i++) await new Promise((r) => setTimeout(r, 50));
         if (heard) { onData = say; return baud; } await shut();
       }
       onData = say; throw fail("CABLE_SILENT", "По кабелю никто не ответил ни на одной скорости");
@@ -379,11 +379,35 @@
     return io;
   }
 
+  // Дневник связи: последние 60 с обмена в обе стороны, байты как есть. Нужен, когда прибор ответил не то, чего ждали:
+  // живёт в Dyno и остаётся после неудачного подключения. Минута считается по самому обмену, пауза идёт в счёт не больше
+  // чем за секунду: прибор вернулся через час, а что было перед обрывом, ещё видно.
+  const DIARY_MS = 60000, DIARY_PAUSE_MS = 1000, DIARY_BYTES = 4e6; // по кабелю на 460800 бод за минуту приходит до 2,8 МБ
+  class Diary {
+    constructor(clock) { this.now = clock || (() => performance.timeOrigin + performance.now()); this.rows = []; this.bytes = this.run = 0; } // UTC, мс, назад не идёт
+    // dir: rx от прибора, tx ему. rx_ms: приход по часам транспорта, у телефона они свои; t_ms: когда байты увидел модуль.
+    add(dir, seg, bytes, rx_ms) {
+      // Страница телефона спала: за раз приходит всё, что накопилось, и настоящие паузы видны только по часам прихода.
+      const b = new Uint8Array(bytes), t = this.now(), a = this.rows, pause = Number.isFinite(rx_ms) ? rx_ms - this.rx_ms : t - this.t_ms;
+      this.run += Math.min(Math.max(pause || 0, 0), DIARY_PAUSE_MS); this.t_ms = t; if (Number.isFinite(rx_ms)) this.rx_ms = rx_ms;
+      a.push({ t_ms: t, dir, seg, bytes: b, rx_ms, run: this.run }); this.bytes += b.length;
+      while (a.length > 1 && (a[0].run < this.run - DIARY_MS || this.bytes > DIARY_BYTES)) this.bytes -= a.shift().bytes?.length || 0;
+    }
+    // Событие связи словами. Повторы с последних байтов считаются, а не копятся: прибора может не быть часами.
+    note(seg, text) { let l; for (let k = this.rows.length - 1; this.rows[k]?.dir === "ev"; k--) if (this.rows[k].text === text) { l = this.rows[k]; break; } if (l) { l.times++; l.seg = seg; } else this.rows.push({ t_ms: this.now(), dir: "ev", seg, text, times: 1, run: this.run }); }
+    text() {
+      const ms = (x) => Number.isFinite(x) ? x.toFixed(3) : "", hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+      return "t_ms,dir,seg,bytes_hex,rx_ms,text\n" + this.rows.map((x) => `${ms(x.t_ms)},${x.dir},${x.seg},${x.bytes ? hex(x.bytes) : ""},${ms(x.rx_ms)},${x.text === undefined ? "" : JSON.stringify(x.text + (x.times > 1 ? ` ×${x.times}` : ""))}\n`).join("");
+    }
+  }
+  const said = (e) => String(e?.code || e?.message || e);
+
   class Dyno {
     // Другой прибор (../enforcer/enforcer.js) берёт отсюда обрывы, ноль и запись, а своё ставит вместо
     // parser, connect, _ready, _poke и _record.
     constructor(transport, parser) {
-      this.io = transport || webBluetoothTransport();
+      this.diary = new Diary();
+      this.io = this._watched(transport || webBluetoothTransport());
       this.parser = parser || new FrameParser();
       this.silence = SILENCE_MS;
       this.seg = 0;
@@ -394,6 +418,17 @@
       this.state = "off";      // off, on, lost
       this.onstate = null;     // (состояние, номер попытки)
       this.drops = 0;
+    }
+    // Тот же транспорт, но команды и события связи попадают в дневник. Что пришло, пишет _data.
+    _watched(io) {
+      const log = this.diary, note = (text) => log.note(this.seg, text), tried = async (what, go) => { try { const r = await go(); note(what + (r?.name ? " " + r.name : "")); return r; } catch (e) { note(what + ": " + said(e)); throw e; } };
+      io.trace = (dir, x, t) => { if (dir === "ev") note(x); else log.add(dir, this.seg, x, t); }; // транспорт сам говорит с прибором, пока ищет скорость
+      return Object.assign(Object.create(io), {
+        open: (data, closed) => tried("open", () => io.open(data, () => { note("closed"); closed(); })),
+        reopen: () => tried("reopen", () => io.reopen()),
+        write: async (bytes) => { log.add("tx", this.seg, bytes); try { return await io.write(bytes); } catch (e) { note("write: " + said(e)); throw e; } },
+        read: (id) => io.read(id), close: () => io.close(), // прочитанное сюда не идёт: там адрес прибора
+      });
     }
     get connected() { return this.state === "on"; }
     // Сколько нет данных. Связь при этом может быть: выключенный LS2 на
@@ -481,7 +516,7 @@
     }
 
     _data(bytes, tRx) {
-      this.heard = this.dataAt = Date.now();
+      this.heard = this.dataAt = Date.now(); this.diary.add("rx", this.seg, bytes, tRx);
       if (this.catch) { this.catch(bytes); return; } // идёт чтение журнала
       for (const f of this.parser.push(bytes, tRx)) {
         if (this.rec) this.rec.add(f, tRx, this.seg);
@@ -630,5 +665,5 @@
     }
   }
 
-  return { SERVICE, CH_WRITE, CH_NOTIFY, command, parseFrame, FrameParser, timeline, Recording, parseOnboardLog, parseAppLog, onboardLogs, rezero, SMOOTH_LS2, smoothLS2, webBluetoothTransport, webSerialTransport, Dyno };
+  return { SERVICE, CH_WRITE, CH_NOTIFY, command, parseFrame, FrameParser, timeline, Recording, parseOnboardLog, parseAppLog, onboardLogs, rezero, SMOOTH_LS2, smoothLS2, webBluetoothTransport, webSerialTransport, Diary, Dyno };
 });

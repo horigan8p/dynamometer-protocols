@@ -370,6 +370,38 @@ test("молчание прибора: сначала A, потом разрыв
   assert.equal(back, 2); assert.equal(d.state, "on"); await d.disconnect();
 });
 
+// строки дневника: [мс, направление, номер связи, hex, приход, слова]
+const diary = (d) => d.diary.text().trim().split("\n").slice(1).map((s) => { const m = /^([\d.]+),(rx|tx|ev),(\d+),([0-9a-f]*),([\d.]*),(.*)$/.exec(s); assert(m, s); return { t: +m[1], dir: m[2], seg: +m[3], hex: m[4], rx: m[5], text: m[6] && JSON.parse(m[6]) }; });
+const hexOf = (b) => Buffer.from(b).toString("hex"), A = hexOf(LS.command("A"));
+test("дневник связи: обе стороны по порядку, байты как есть, адреса прибора нет", async () => {
+  let feed; const d = new LS.Dyno({ open: async (a) => { feed = a; return { name: "LineScale II", id: "x" }; }, write: async (b) => { if (b[0] === 65) { feed(buf, 5000); buf.fill(0); } }, read: async () => "AABBCCDDEEFF", close: async () => {} });
+  const f = frame("R000.10N000.00RNS"), buf = Uint8Array.from(f), t0 = Date.now(); await d.connect(); await d.startStream(() => {}); feed([1, 2, 255], 5100); const l = diary(d); await d.disconnect();
+  assert.deepEqual(l.map((x) => x.dir + x.hex + x.text), ["evopen LineScale II", "tx" + A, "rx" + hexOf(f), "rx0102ff"]); assert.deepEqual(l.map((x) => x.rx), ["", "", "5000.000", "5100.000"]);
+  assert(l.every((x) => Math.abs(x.t - t0) < 2000)); assert.deepEqual(l.map((x) => x.seg), [1, 2, 2, 2]); assert(!d.diary.text().includes("AABBCC")); assert.equal(diary(d).at(-1).hex, hexOf(LS.command("E")));
+});
+test("дневник связи: остаётся, когда подключиться не вышло и когда команда не ушла", async () => {
+  const no = new LS.Dyno({ open: async () => { throw Object.assign(new Error("no service, sorry"), { code: "NO_SERVICE" }); } }); await assert.rejects(no.connect(), { code: "NO_SERVICE" }); assert.deepEqual(diary(no).map((x) => x.text), ["open: NO_SERVICE"]);
+  const d = new LS.Dyno({ open: async () => ({ name: 'a "b", c' }), read: async () => null, write: async () => { throw new Error("busy, later"); }, close: async () => {} }); await d.connect(); await assert.rejects(d.startStream(() => {}), /busy/); d.wanted = false; clearInterval(d.timer);
+  assert.deepEqual(diary(d).map((x) => x.dir + x.text), ['evopen a "b", c', "tx", "evwrite: busy, later"]);
+});
+test("дневник связи: час попыток вернуться не вытесняет того, что было перед обрывом", async () => {
+  let feed, drop, k = 0; const d = new LS.Dyno({ open: async (a, b) => { feed = a; drop = b; return { name: "LineScale II" }; }, reopen: async () => { if (++k < 900) throw new Error(k % 2 ? "not in the air" : "timeout"); }, write: async () => {}, read: async () => null, close: async () => {} });
+  let now = 1e6; d.diary.now = () => now; d._sleep = () => { now += 4000; return new Promise((r) => setImmediate(r)); };
+  await d.connect(); await d.startStream(() => {}); feed([7], 1); drop(); while (d.state !== "on") await new Promise((r) => setImmediate(r));
+  assert.deepEqual(diary(d).map((x) => x.hex || x.text), ["open LineScale II", A, "07", "closed", "reopen: not in the air ×450", "reopen: timeout ×449", "reopen", A]); assert(now > 3.6e6); await d.disconnect();
+});
+test("дневник связи: минута и не больше 4 МБ; спавшая страница телефона отдаёт всё разом", () => {
+  let now = 0; const g = new LS.Diary(() => now); for (let i = 0; i < 4000; i++) { now = i * 25; g.add("rx", 1, [i & 255], 9e6 + now); } assert.equal(g.rows.length, 2401); assert.equal(g.bytes, 2401); assert.equal(g.rows[0].t_ms, 3999 * 25 - 60000);
+  now += 3.6e6; for (let i = 0; i < 4000; i++) g.add("rx", 1, [0], 2e7 + i * 25); assert.equal(g.rows.length, 2401); assert.equal(g.rows[0].rx_ms, 2e7 + 3999 * 25 - 60000);
+  const big = new LS.Diary(() => 0); for (let i = 0; i < 50; i++) big.add("rx", 1, new Uint8Array(1e5), 0); assert.equal(big.rows.length, 40); assert.equal(big.bytes, 4e6); big.add("rx", 1, new Uint8Array(5e6), 0); assert.equal(big.rows.length, 1);
+});
+test("дневник связи: кабель, на котором никто не ответил по-нашему, виден со всеми скоростями", async () => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "navigator"); let wake; const port = { async open(o) { this.baud = o.baudRate; }, async setSignals() {}, async close() {}, readable: { getReader: () => ({ read: () => new Promise((r) => { wake = r; }), cancel: async () => wake({ done: true }), releaseLock() {} }) }, writable: { getWriter: () => ({ write: async () => wake({ value: Uint8Array.from([port.baud & 255, 10]), done: false }), releaseLock() {} }) } };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serial: { requestPort: async () => port } } });
+  try { const d = new LS.Dyno(LS.webSerialTransport()); await assert.rejects(d.connect(), { code: "CABLE_SILENT" }); const l = diary(d); assert.deepEqual(l.filter((x) => x.dir === "ev").map((x) => x.text), ["baud 230400", "baud 460800", "baud 9600", "baud 38400", "baud 19200", "open: CABLE_SILENT"]); assert.deepEqual(l.filter((x) => x.dir === "rx").map((x) => x.hex), [230400, 460800, 9600, 38400, 19200].map((b) => hexOf([b & 255, 10]))); assert.equal(l.filter((x) => x.hex === A).length, 5); }
+  finally { if (old) Object.defineProperty(globalThis, "navigator", old); else delete globalThis.navigator; }
+});
+
 (async () => {
   for (const [name, fn] of jobs) {
     try { await fn(); n++; console.log("ok  " + name); }

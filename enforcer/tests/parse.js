@@ -41,5 +41,11 @@ test("замолчал: напоминание, потом новое подкл
 test("чужой прибор с тем же модулем связи: сила не показана", async () => {
   const io = E.fakeTransport(), seen = io.seen; io.write = async (b) => { seen.push(String.fromCharCode(...b).trim()); }; const d = quick(io); d.patience = 60; await assert.rejects(d.connect(), { code: "NO_CALIBRATION" }); assert.deepEqual(seen, ['d"T";', 'd"T";', "d"]); assert.notEqual(d.state, "on");
 });
+test("дневник связи: чужой ответ и отказ видны целиком, у своего прибора есть все ключи", async () => {
+  const rows = (d) => d.diary.text().trim().split("\n").slice(1).map((s) => { const [, dir, , hex, , text] = s.split(","); return dir + " " + (text ? JSON.parse(text) : Buffer.from(hex, "hex").toString("latin1")); });
+  let data; const x = quick({ open: async (a) => { data = a; return { name: E.NAME }; }, write: async () => data(ascii("v 4.1\r"), 1), close: async () => {} }); x.patience = 60; await assert.rejects(x.connect(), { code: "NO_CALIBRATION" });
+  assert.deepEqual(rows(x), ["ev open " + E.NAME, 'tx d"T";\r\n', "rx v 4.1\r", 'tx d"T";\r\n', "rx v 4.1\r", "tx d", "rx v 4.1\r", "ev NO_CALIBRATION"]);
+  const io = E.fakeTransport({ step: 20, answer: 10 }), d = quick(io); await d.connect(); await d.startStream(() => {}); await wait(100); await d.disconnect(); io.stop(); const s = rows(d).filter((r) => r.startsWith("rx")).map((r) => r.slice(3)).join(""); for (const k of ['"T"=" 400"', '"f"="5926"', '"j"="1D2"', "l 500\r"]) assert(s.includes(k), k);
+});
 
 (async () => { const res = await Promise.all(jobs.map(async ([n, f]) => { try { await f(); console.log("ok ", n); return 1; } catch (e) { console.log("BAD", n + ":", e.message); return 0; } })); const ok = res.reduce((a, b) => a + b, 0); console.log(`${ok} из ${jobs.length}`); process.exit(ok === jobs.length ? 0 : 1); })();

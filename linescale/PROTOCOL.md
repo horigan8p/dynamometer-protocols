@@ -121,12 +121,12 @@ How much of the peak is lost, for a jerk shaped as a half sine (calculated from 
 
 Measured on LS2 **[tested]**:
 
-- The real step is **99.44 ms** at 10 Hz and **24.86 ms** at 40 Hz. Both rates are 0.56 % above the nominal: that is the clock of the device. Ignore it and a ten minute recording is 3.4 s off. Another copy may differ, `timeline()` fits the step by itself.
+- The real step is **99.44 ms** at 10 Hz and **24.86 ms** at 40 Hz. Both rates are 0.56 % above the nominal: that is the clock of the device. Ignore it and a ten minute recording is 3.4 s off. Another copy may differ, `timeline()` fits the step by itself, even when it is only 0.05–0.15 % off: snapping such a step to 24.86 ms used to hide lost frames.
 - The radio works in steps of 15 ms, so at 10 Hz frames arrive after 90 or 105 ms. The spread around the even step is 8–10 ms at 10 Hz and ±7 ms at 40 Hz; single frames are 60–90 ms late.
 - At 40 Hz every frame has its own notification: 1981 frames in 50 s without a loss.
 - When the air is crowded, frames are late but not lost **[tested]** (LS2). While a phone nearby was searching for the same device, frames came up to 1.1 s late for twelve seconds and then caught up: all 7276 of 181 s arrived. So at 10 and 40 Hz `timeline()` calls it a loss only when the delay has not gone back within 5 s, and takes the step and the start from the earliest frame of every 40. Looking only 0.5 s ahead, as the module did before, gave false losses and times up to 1.5 s off.
 
-`timeline()` draws a straight line "number of the frame → time", takes its start from the earliest arrivals and finds the missing frames. The step is fitted from 300 frames on; below that the known one is used.
+`timeline()` draws a straight line "number of the frame → time", takes its start from the earliest arrivals and finds the missing frames. The step is fitted from 300 frames on; below that the known one is used. To look for losses at 10 and 40 Hz it first measures the step over windows of 200 frames: a window with j lost frames inside is longer by exactly j/200 of a step, so the steps of the windows fall into groups, and the lowest group with enough windows is the real step even when losses touch most of the windows. When every window holds a loss, as with one loss in the middle of a 40–50 s recording at 10 Hz, this cannot work, and that loss may be missed.
 
 At 640 and 1280 Hz the frames come over the cable in bursts, and only the last one of a burst is on time. The module calls it a loss when the delay lasts 0.4 s beyond the end of the burst, and does not judge the last 0.2 s of a recording. A computer that lags for longer than 0.4 s can still produce a false loss. Tried in a simulation only.
 

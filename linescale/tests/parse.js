@@ -273,6 +273,27 @@ test("прибор на 10 % медленнее номинала: лишних �
 test("прибор на 1 % быстрее или медленнее номинала: потери найдены все", () => {
   for (const k of [0.99, 0.997, 1.003, 1.01]) { const T = 24.86 * k, rx = [], gone = new Set([700, 701, 1500, 2600, 2601, 2602]); let s = 9; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 4000; i++) if (!gone.has(i)) rx.push(500 + i * T + 12 * rnd() ** 3); const q = LS.timeline(rx, rx.map(() => 40), rx.map(() => 1)); assert.strictEqual(q.lost, 6, k + ": " + q.lost); near(q.period[40], T, 0.01, "шаг"); }
 });
+// Радио как в PROTOCOL.md: время прихода округлено до 15 мс, задержка 30 мс и разброс до jit мс. Возвращает потери и худшую ошибку времени.
+const radio = (T, hz, n, gone, seed, jit) => {
+  let s = seed, last = -1; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, rx = [], real = [];
+  for (let i = 0; i < n; i++) { if (gone.some(([a, m]) => i >= a && i < a + m)) continue; const at = Math.max(last, Math.ceil((1000 + i * T + 30 + jit * rnd()) / 15) * 15); last = at; rx.push(at); real.push(1000 + i * T); }
+  const q = LS.timeline(rx, rx.map(() => hz), rx.map(() => 1)), d = q.t.map((t, i) => t - real[i]).sort((a, b) => a - b); return { lost: q.lost, T: q.period[hz], worst: d.at(-1) - d[0] };
+};
+test("40 Гц, часы прибора на 0,05–0,15 % быстрее 24,86 мс: потери в 2 и 5 кадров находятся", () => {
+  // Раньше найденный шаг ближе 0,2 % к номиналу заменялся номиналом, и уход часов за 5 с съедал скачок: пропущено 48 из 240.
+  let missed = 0;
+  for (const k of [0.9995, 0.999, 0.9985]) for (const len of [2, 5]) for (let seed = 1; seed <= 40; seed++) {
+    const r = radio(24.86 * k, 40, 4800, [[2400 + seed * 17, len]], seed, 14); assert(r.lost <= len, `${k} ${len} ${seed}: лишние потери ${r.lost}`); if (r.lost < len) missed++;
+  }
+  assert(missed <= 6, "пропущено " + missed + " из 240"); // остаток: округление времени прихода радио
+});
+test("10 Гц: несколько потерь в пределах 20 с не портят шаг и время", () => {
+  // Шаг брался 30-м процентилем окон по 200 кадров; если потери задели больше 70 % окон, он удлинялся на 0,5 %, а время уходило на 0,15 с.
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = radio(99.44, 10, 790, [[300, 1], [302, 5], [521, 4]], seed, 10);
+    assert.strictEqual(r.lost, 10, "потерь " + r.lost); near(r.T, 99.44, 0.05, "шаг"); assert(r.worst < 30, "ошибка времени " + r.worst);
+  }
+});
 test("40 Гц, тесный эфир: заторы Bluetooth не потери и не сдвигают время, настоящие потери в них найдены", () => {
   // так было на живом LineScale 2 23.12.2026: рядом подключался телефон, кадры опаздывали до 1,1 с, но пришли все; прежний код насчитал 73 потери и ошибся во времени на 1,5 с
   const T = 24.86, make = (n, stalls, gone = []) => { let s = 3, free = 0; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, rx = [], real = []; for (let i = 0; i < n; i++) { const st = stalls.find((x) => x[0] === i); if (st) free = i * T + st[1]; if (gone.some(([a, m]) => i >= a && i < a + m)) continue; rx.push(1000 + Math.max(i * T + 20 * rnd() ** 3, free) + i * 1e-6); real.push(i * T); }

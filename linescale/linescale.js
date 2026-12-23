@@ -98,10 +98,22 @@
     const true_T = (p) => {
       const T = said(p.hz), m = p.z - p.a, fast = p.hz > 40, L = fast ? Math.min(4 * p.hz, m >> 2) : 200; if (m < 2 * L || L < 200) return T;
       const d = [];
-      if (!fast) { // по самым ранним кадрам из 40: в них нет задержек радио. Не середина, а нижняя треть: потери шаг только удлиняют
+      if (!fast) { // по самым ранним кадрам из 40: в них нет задержек радио
         const low = (k) => { let v = Infinity; for (let i = k; i < k + 40; i++) v = Math.min(v, rx[i] - (i - k) * T); return v; };
         for (let k = p.a; k + L + 40 <= p.z; k += Math.max(10, m >> 11)) d.push((low(k + L) - low(k)) / L);
-        const q = d.sort((x, y) => x - y)[Math.floor(0.3 * d.length)]; return Math.abs(q / T - 1) > 0.002 ? q : T;
+        // Потеря j кадров внутри окна удлиняет его шаг ровно на j * T / L: шаги окон лежат кучками через T / L.
+        // Настоящий шаг - самая нижняя кучка, в которой хватает окон, даже если потери задели большинство окон.
+        // Номинал не подставляем: часы прибора могут отличаться от него на доли процента, и это прятало потери.
+        d.sort((x, y) => x - y);
+        const half = T / (2 * L), need = Math.max(5, Math.ceil(0.1 * d.length));
+        for (let i = 0, j = 0; i < d.length; i++) {
+          while (j < d.length && d[j] <= d[i] + half) j++;
+          if (j - i < need) continue;
+          // кучка найдена по нижнему краю; середина - по всей кучке, соседние кучки (потери) в неё не попадают
+          const c = d[(i + j) >> 1], all = d.filter((x) => Math.abs(x - c) < half);
+          return all[all.length >> 1];
+        }
+        return d[Math.floor(0.3 * d.length)];
       }
       { // пачка по кабелю приходит вся сразу, вовремя в ней только последний кадр: шаг меряем между концами пачек
         const ends = []; for (let k = p.a; k + 1 < p.z; k++) if (rx[k + 1] - rx[k] > 0.5 * T) ends.push(k);

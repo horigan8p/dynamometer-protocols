@@ -58,6 +58,7 @@ If the device answers something unexpected, `d.diary.text()` gives the last 60 s
 A transport is an object with `open(onData, onClose)`, `reopen()`, `write(bytes)`, `read(uuid)`, `close()`. `linescale/tools/bridge.py` with `bridge.js` is an example on [bleak](https://github.com/hbldh/bleak). Android WebView has no Web Bluetooth and needs such a bridge to `BluetoothGatt`.
 
 - An overload without a number has the force `NaN`. `JSON.stringify` turns it into `null`: do not let it become a zero.
+- `onboardLogs()` writes an overload as the capacity of the device (pass `capacity_N`, it is in `meta`), or without it as the largest force of the recording, so the file stays readable and the peak is not lower than it was. The lines of such samples are listed in `overload` of each log.
 - The Web Bluetooth transports were never run against a device; LineScale 2 was driven through the bridge.
 
 `linescale/tools/` holds the scripts of the trials. `ls.py` and `usb.py` refuse commands that change the device unless you add `--allow`.

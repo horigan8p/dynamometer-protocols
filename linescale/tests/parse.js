@@ -237,6 +237,17 @@ test("журнал LS3: старый и новый заголовок", () => {
   const nw = LS.parseOnboardLog("AA:BB:CC\n01.02.23\n10:11:12\nLogNo=007\nUnit=kgf\nMode=REL\nRelZero=12\nSpeed=640\nTrig=10\nStop=5\nPre=3sec\nCatch=5sec\nTotal=8sec\n100\n101\n102\n");
   assert.equal(nw.force_N.length, 3); near(nw.force_N[0], 980.665, 0.01); assert.equal(nw.meta.head.Device, "AA:BB:CC");
 });
+test("журнал LS3 из записи с перегрузкой читается, перегрузка не ниже предела и отмечена", () => {
+  // Раньше у перегрузки (сила NaN) в файл шла строка NaN, и parseOnboardLog() отказывался от всего журнала.
+  const t = [], f = []; for (let i = 0; i < 80; i++) { t.push(i * 0.02486); f.push(i === 40 || i === 41 ? NaN : 1000 + 100 * i); }
+  for (const [opt, at_least] of [[{ capacity_N: 30000, zero_N: 200 }, 29800], [{}, 8900]]) {
+    const l = LS.onboardLogs(t, f, opt); assert.equal(l.length, 1); assert(!/NaN/.test(l[0].text), "NaN в файле");
+    const a = LS.parseOnboardLog(l[0].text); assert.equal(a.force_N.length, l[0].text.split("\r\n").length - 14);
+    assert.deepEqual(l[0].overload, [40, 41]); for (const k of l[0].overload) assert(a.force_N[k] >= at_least - 5, `перегрузка ${a.force_N[k]} ниже ${at_least}`);
+  }
+  // запись целиком в перегрузке без известного предела: файл всё равно читается
+  const all = LS.onboardLogs([0, 0.025, 0.05], [NaN, NaN, NaN]); assert(!/NaN/.test(all[0].text)); assert.deepEqual(all[0].overload, [0, 1, 2]); LS.parseOnboardLog(all[0].text);
+});
 test("журнал LS3: заголовки всех прошивок и файл приложения", () => {
   const v = "0.00\r\n1.41\r\n-0.02\r\n", tail = ["Trig=0.25", "Stop=0.00", "Pre=3", "Catch=15", "Total=18"];
   const heads = {

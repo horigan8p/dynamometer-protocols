@@ -286,16 +286,19 @@
   // Запись в том же виде, в каком LS3 сохраняет свой журнал: его читают LineScale, linescaleGUI и parseOnboardLog().
   // Времени у отсчётов там нет, только частота, поэтому сила ставится на ровную сетку, а на каждом обрыве связи
   // начинается новый файл. Одиночные потерянные отсчёты (до 0,25 с) заполнены прямой. t: секунды, f: ньютоны.
-  function onboardLogs(t, f, { at = 0, hz = 40, id = "", no = 1, zero_N = null } = {}) {
+  // Перегрузка (сила NaN) числа в формате не имеет: пишется предел прибора capacity_N минус zero_N, а без предела
+  // наибольшая сила записи, то есть не меньше, чем было. Номера таких строк в файле - в overload каждого журнала.
+  function onboardLogs(t, f, { at = 0, hz = 40, id = "", no = 1, zero_N = null, capacity_N = null } = {}) {
     const out = [], two = (n) => String(n).padStart(2, "0"), mac = (String(id).replace(/[^0-9a-f]/gi, "").toUpperCase().slice(-6).padStart(6, "0")).match(/../g).join(":");
+    const over = Number.isFinite(capacity_N) ? capacity_N - (Number.isFinite(zero_N) ? zero_N : 0) : Array.prototype.reduce.call(f, (m, x) => (Number.isFinite(x) ? Math.max(m, Math.abs(x)) : m), 0);
     for (let a = 0; a < t.length;) {
       let b = a + 1; while (b < t.length && t[b] - t[b - 1] <= 0.25) b++;
-      const n = Math.max(1, Math.round((t[b - 1] - t[a]) * hz) + 1), v = new Array(n).fill(null);
+      const n = Math.max(1, Math.round((t[b - 1] - t[a]) * hz) + 1), v = new Array(n).fill(null), o = new Set();
       // Прибор даёт чуть больше 40 отсчётов в секунду: из двух на одно место берётся больший, пик не теряется.
-      for (let i = a; i < b; i++) { const k = Math.min(n - 1, Math.round((t[i] - t[a]) * hz)); if (v[k] === null || Math.abs(f[i]) > Math.abs(v[k])) v[k] = f[i]; }
+      for (let i = a; i < b; i++) { const k = Math.min(n - 1, Math.round((t[i] - t[a]) * hz)), x = Number.isNaN(f[i]) ? (o.add(k), over) : f[i]; if (v[k] === null || Math.abs(x) > Math.abs(v[k])) v[k] = x; }
       for (let k = 0, last = 0; k < n; k++) if (v[k] !== null) { for (let q = last + 1; q < k; q++) v[q] = v[last] + (v[k] - v[last]) * (q - last) / (k - last); last = k; }
       const d = new Date(at + 1000 * t[a]), sec = Math.ceil(n / hz);
-      out.push({ t: t[a], text: [mac, `${two(d.getDate())}.${two(d.getMonth() + 1)}.${two(d.getFullYear() % 100)}`, `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`, `LogNo=${String(no + out.length).padStart(3, "0")}`, "Unit=kN", `Mode=${Number.isFinite(zero_N) ? "REL" : "ABS"}`, `RelZero=${Number.isFinite(zero_N) ? (zero_N / 1000).toFixed(2) : "n/a"}`, `Speed=${hz}`, "Trig=0.00", "Stop=0.00", "Pre=0", `Catch=${sec}`, `Total=${sec}`, ...v.map((x) => (x / 1000).toFixed(2).replace("-0.00", "0.00"))].join("\r\n") + "\r\n" });
+      out.push({ t: t[a], text: [mac, `${two(d.getDate())}.${two(d.getMonth() + 1)}.${two(d.getFullYear() % 100)}`, `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`, `LogNo=${String(no + out.length).padStart(3, "0")}`, "Unit=kN", `Mode=${Number.isFinite(zero_N) ? "REL" : "ABS"}`, `RelZero=${Number.isFinite(zero_N) ? (zero_N / 1000).toFixed(2) : "n/a"}`, `Speed=${hz}`, "Trig=0.00", "Stop=0.00", "Pre=0", `Catch=${sec}`, `Total=${sec}`, ...v.map((x) => (x / 1000).toFixed(2).replace("-0.00", "0.00"))].join("\r\n") + "\r\n", overload: [...o].sort((x, y) => x - y) });
       a = b;
     }
     return out;

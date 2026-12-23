@@ -133,6 +133,7 @@ A good sign: after one command about 2000 numbers come, and with `a` and `z` the
 `enforcer.js` needs `../linescale/linescale.js`: links, breaks, zero and recording are shared.
 
 - It sends `d"T";`, takes `a`, `z` and the serial number, and only then `l`. After a break it reads the calibration again.
+- The zero of the program belongs to the serial number: when another device answers, the zero is dropped and does not reach its `profile()`. The same device keeps it after a break or a new `connect()`.
 - An answer unlike those described here stays whole in the diary of the link, `d.diary.text()`, also after `NO_CALIBRATION`.
 - The time of a sample is the time of its arrival: the real step of the device is unknown, and an even grid would be invented.
 - From 20 kN a sample is marked as an overload. Beyond 60 kN in either direction it is taken for damage and dropped.

@@ -35,6 +35,14 @@ test("обрыв: калибровка прочитана заново, идущ
   const io = E.fakeTransport({ force: () => 1000, step: 20, answer: 10 }), d = quick(io), got = []; await d.connect(); await d.startStream((f) => got.push(f)); const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await wait(100); }; await until(() => got.length > 40); const zero = d.tare(), seg = d.seg;
   io.cut(0.2); assert.equal(d.state, "lost"); io.set({ a: 233, z: 500 }); const n = got.length; await until(() => d.state === "on" && got.length > n + 40); assert.equal(d.state, "on"); assert(d.seg > seg); assert.deepEqual(io.seen, ['d"T";', "l", 'd"T";']); near(d.last.abs_N - zero, 0, 5); await d.disconnect(); io.stop();
 });
+test("другой прибор после отключения: ноль прежнего сброшен и не попадает в его профиль, свой прибор ноль сохраняет", async () => {
+  const A = E.fakeTransport({ serial: "11111111", force: () => 300, step: 20, answer: 10 }), B = E.fakeTransport({ serial: "22222222", force: () => 0, step: 20, answer: 10 });
+  let cur = A; const d = quick({ open: (...x) => cur.open(...x), reopen: (...x) => cur.reopen(...x), write: (b) => cur.write(b), read: (i) => cur.read(i), close: () => cur.close() });
+  const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await wait(50); };
+  await d.connect(); await d.startStream(() => {}); await until(() => d.recent.length >= 5); const zero = d.tare(); await d.disconnect();
+  await d.connect(); assert.equal(d.id, "ENF11111111"); near(d.tare_N, zero, 1e-9, "тот же прибор потерял ноль"); await d.disconnect(); A.stop();
+  cur = B; await d.connect(); assert.equal(d.id, "ENF22222222"); assert.equal(d.tare_N, undefined, "ноль первого прибора остался"); assert.equal(d.profile().tare_N, undefined); assert.equal(d.profile().id, "ENF22222222"); await d.disconnect(); B.stop();
+});
 test("замолчал: напоминание, потом новое подключение", async () => {
   const io = E.fakeTransport({ step: 20, answer: 10 }), d = quick(io); d.silence = 700; await d.connect(); await d.startStream(() => {}); await wait(300); io.mute(); await wait(1400); assert.deepEqual(io.seen, ['d"T";', "l", "l"]); await d.disconnect(); io.stop();
 });

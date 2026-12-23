@@ -102,7 +102,8 @@
         await this.io.write(ascii(line));
         // Последним нужен ключ l: он говорит, идёт ли уже поток.
         for (const end = Date.now() + this.patience; Date.now() < end && !(p.told && p.keys.l !== undefined);) { if (this.broken) throw fail("LOST", "Связь пропала"); if (!this.wanted) throw fail("OFF", "Отключено"); await pause(50); }
-        if (p.told) { this.serial = p.keys.i; this.id = "ENF" + this.serial; return; }
+        // Другой прибор: ноль прежнего ему не годится и не должен попасть в его профиль (как у LineScale в connect()).
+        if (p.told) { const id = "ENF" + p.keys.i; if (id !== this.id) { this.tare(null); this.recent = []; } this.serial = p.keys.i; this.id = id; return; }
       }
       this.diary.note(this.seg, "NO_CALIBRATION"); throw fail("NO_CALIBRATION", "Прибор не отдал калибровку: это не Enforcer или связь слишком слабая");
     }
